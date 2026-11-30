@@ -1,0 +1,79 @@
+1. Contexte général
+L'application a pour objectif de collecter des données depuis des fichiers Excel stockés sur Google Drive, de les valider selon des règles métier, puis de les intégrer automatiquement vers l'ERP Bondy (base de données MySQL). L'application gère deux départements :
+
+Département Bleue (Mangrove)
+Département Green (Reboisement)
+L'interface doit rester simple et lisible. Seuls les menus strictement nécessaires sont inclus afin d'éviter toute complexité inutile.
+
+2. Objectif de la page de navigation
+Fournir une navigation claire permettant à un utilisateur (selon son rôle) de :
+
+Suivre l'état des importations (tableau de bord)
+Gérer les fichiers Excel et les sessions d'import (Importations)
+Pousser les données validées vers l'ERP et consulter les journaux (Intégration ERP)
+Configurer les règles de validation et le mapping vers les tables de l'ERP (Configuration)
+Gérer les utilisateurs et les droits d'accès (Administration — réservé aux administrateurs)
+3. Structure des menus (5 onglets maximum)
+Menu 1 — Tableau de bord
+Utilisateurs concernés : Tous les rôles (ADMIN, VALIDATOR, OPERATOR, VIEWER)
+Contenu :
+Résumé visuel : nombre de sessions en cours, lignes validées, lignes en erreur, enregistrements déjà intégrés dans l'ERP
+Compteurs par département (Mangrove vs Reboisement)
+Accès rapide aux 3 dernières sessions d'import
+Dernières alertes (erreurs d'intégration, fichiers non traités)
+Menu 2 — Importations
+Utilisateurs concernés : Tous les rôles (lecture pour VIEWER ; action pour OPERATOR et VALIDATOR)
+Contenu :
+Liste des fichiers Excel détectés sur Google Drive (nom, département, date, nombre de lignes, statut)
+Liste des sessions d'import avec leur statut (En attente, En traitement, Validé, Rejeté, Intégré, Échec)
+Détail d'une session : visualisation ligne par ligne des données brutes et normalisées
+Actions possibles sur une ligne : Valider, Rejeter, Modifier
+Bouton : « Synchroniser Google Drive » pour détecter les nouveaux fichiers
+Menu 3 — Intégration ERP
+Utilisateurs concernés : OPERATOR et ADMIN uniquement
+Contenu :
+Sélecteur de département : Mangrove (Bleue) ou Reboisement (Green)
+Bouton principal : « Intégrer les lignes validées vers l'ERP »
+Tableau des journaux d'intégration : date, ligne, table ERP cible (ex: MangroPlantations, Plantations), statut (OK / Erreur), ID ERP, message d'erreur éventuel
+Possibilité de relancer une ligne en erreur
+Menu 4 — Configuration
+Utilisateurs concernés : VALIDATOR et ADMIN uniquement
+Contenu :
+Règles de validation : activer/désactiver les règles (champ requis, format de date, nombre positif, référentiel, unicité, etc.) par département
+Mapping ERP : associer une colonne Excel à un champ d'une table de l'ERP (ex: code_plantation → MangroPlantations.code)
+Dossiers Google Drive : liste des dossiers configurés à surveiller par département avec leur identifiant Google Drive
+Menu 5 — Administration
+Utilisateurs concernés : ADMIN uniquement
+Contenu :
+Liste des utilisateurs : email, nom, prénom, rôle, département, état (actif / inactif)
+Création, modification et désactivation de comptes utilisateurs
+Attribution des rôles : ADMIN, VALIDATOR, OPERATOR, VIEWER
+4. Matrice des droits d'accès (RBAC simplifiée)
+Rôle	Tableau de bord	Importations	Intégration ERP	Configuration	Administration
+VIEWER	Lecture	Lecture seule	Lecture des logs	—	—
+OPERATOR	Lecture/Écriture	Upload, valider lignes	Pousser vers ERP, consulter logs	—	—
+VALIDATOR	Lecture/Écriture	Valider/rejeter lignes	—	Règles, mapping, dossiers Drive	—
+ADMIN	Lecture/Écriture	Accès complet	Accès complet	Accès complet	Gestion utilisateurs et rôles
+5. Ce qui est volontairement EXCLU (pour éviter la complexité)
+Pas de menu « Simulation » dédié (peut être un simple bouton de test dans Configuration si nécessaire)
+Pas de gestion de rapports avancés ou d'export PDF complexe
+Pas de galerie de fichiers ou de gestion de médias
+Pas de messagerie instantanée ni de notifications temps réel
+Pas de paramétrage système avancé (serveur, base de données, etc.)
+6. Parcours utilisateur type (exemple concret)
+L'opérateur se connecte et arrive sur le Tableau de bord.
+Il clique sur Importations, puis sur « Synchroniser Google Drive ».
+Un nouveau fichier Excel apparaît ; il ouvre la session pour voir les lignes.
+Il valide les lignes correctes et rejette celles en erreur.
+Il va dans Intégration ERP, sélectionne le département, et clique sur « Intégrer les lignes validées ».
+Il vérifie dans les Journaux ERP que les données sont bien passées dans la base de l'ERP Bondy.
+7. Attentes techniques (pour le développeur)
+Technologie frontend : TypeScript (React, Angular ou Vue.js selon le choix de l'équipe)
+Communication : Appels REST vers le backend Django (endpoints déjà définis : /api/sessions/, /api/rows/, /api/logs/, /api/erp/mangrove/, etc.)
+Authentification : Token JWT ou session Django, avec contrôle d'accès basé sur les rôles définis ci-dessus
+Responsive : Interface utilisable sur ordinateur de bureau (priorité) et tablette
+Langue : Interface en français
+8. Critères de succès (interface)
+Un nouvel utilisateur doit comprendre en moins de 2 minutes où importer un fichier et comment pousser les données vers l'ERP.
+Moins de 3 clics pour aller de la détection d'un fichier Excel à son intégration dans l'ERP.
+Aucune information technique brute (SQL, logs système, code d'erreur Python) n'est affichée directement à l'utilisateur final.

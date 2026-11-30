@@ -1,0 +1,94 @@
+.logout-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(25 24 42 / 54%);
+  backdrop-filter: blur(2px);
+}
+
+.logout-dialog {
+  width: min(100%, 410px);
+  padding: 27px;
+  border: 1px solid #eeedf3;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 20px 70px rgb(22 20 44 / 24%);
+  animation: logout-dialog-enter 140ms ease-out;
+}
+
+.logout-dialog-icon {
+  display: grid;
+  width: 43px;
+  height: 43px;
+  margin-bottom: 17px;
+  place-items: center;
+  border-radius: 12px;
+  background: #fff0eb;
+  color: #d76748;
+}
+
+.logout-dialog h2 {
+  margin: 0;
+  color: #29283e;
+  font-family: Manrope, sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.logout-dialog p {
+  margin: 9px 0 24px;
+  color: #77768c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.logout-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.logout-dialog-confirm {
+  border-color: #d76748;
+  background: #d76748;
+  color: #fff;
+}
+
+.logout-dialog-confirm:hover {
+  border-color: #bd563b;
+  background: #bd563b;
+}
+
+.logout-dialog button:focus-visible {
+  outline: 3px solid rgb(104 87 188 / 32%);
+  outline-offset: 2px;
+}
+
+@keyframes logout-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 420px) {
+  .logout-dialog {
+    padding: 22px;
+  }
+
+  .logout-dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .logout-dialog-actions .button {
+    width: 100%;
+  }
+}
