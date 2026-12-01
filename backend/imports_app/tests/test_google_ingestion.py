@@ -38,6 +38,7 @@ from imports_app.ai_service import (
     AIServiceError,
     classify_spreadsheet,
     clean_spreadsheet_rows,
+    get_gemini_api_key,
     require_gemini_configuration,
 )
 from imports_app.ingestion import (
@@ -62,7 +63,7 @@ from imports_app.google_service import (
     read_sheet_values,
 )
 from imports_app.erp_service import ERPConfigurationError
-from imports_app.models import ImportRow, ImportSession, ProcessingExecution
+from imports_app.models import AIProviderConfiguration, ImportRow, ImportSession, ProcessingExecution
 from openpyxl import Workbook, load_workbook
 
 
@@ -518,8 +519,78 @@ class GoogleIngestionTests(TestCase):
 
     def test_gemini_configuration_requires_api_key_without_printing_it(self):
         with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
-            with self.assertRaisesRegex(AIConfigurationError, "GEMINI_API_KEY manque"):
+            with self.assertRaisesRegex(AIConfigurationError, "Aucune clé API d'un fournisseur IA"):
                 require_gemini_configuration()
+
+    def test_gemini_key_configuration_api_encrypts_key_and_never_returns_it(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        secret = "test-gemini-api-key"
+
+        response = client.post(
+            "/api/configuration/ai-provider/",
+            {"api_key": secret},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(secret, response.content.decode("utf-8"))
+        stored = AIProviderConfiguration.objects.get(provider="gemini")
+        self.assertNotEqual(stored.encrypted_api_key, secret)
+        self.assertEqual(get_gemini_api_key(), secret)
+        self.assertTrue(response.json()["configured"])
+        self.assertTrue(response.json()["key_saved"])
+
+        status_response = client.get("/api/configuration/ai-provider/")
+        self.assertEqual(status_response.status_code, 200)
+        self.assertNotIn(secret, status_response.content.decode("utf-8"))
+        self.assertEqual(status_response.json()["source"], "configuration")
+
+    def test_multiple_ai_provider_keys_can_be_configured_and_one_is_active(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        gemini = client.post(
+            "/api/configuration/ai-provider/",
+            {"provider": "gemini", "api_key": "gemini-secret", "model": "gemini-2.5-flash"},
+            format="json",
+        )
+        openai = client.post(
+            "/api/configuration/ai-provider/",
+            {"provider": "openai", "api_key": "openai-secret", "model": "gpt-4o-mini"},
+            format="json",
+        )
+
+        self.assertEqual(gemini.status_code, 200)
+        self.assertEqual(openai.status_code, 200)
+        self.assertEqual(openai.json()["provider"], "openai")
+        configurations = AIProviderConfiguration.objects.order_by("provider")
+        self.assertEqual(configurations.count(), 2)
+        self.assertEqual(configurations.get(provider="gemini").active, False)
+        self.assertEqual(configurations.get(provider="openai").active, True)
+        self.assertIn("openai", openai.content.decode("utf-8"))
+
+    def test_gemini_key_configuration_is_admin_only_and_can_be_removed(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        AIProviderConfiguration.objects.create(
+            provider="gemini",
+            encrypted_api_key="stored-key",
+        )
+
+        self.portal_user.role = "OPERATEUR"
+        self.portal_user.save(update_fields=["role"])
+        denied = client.get("/api/configuration/ai-provider/")
+        self.assertEqual(denied.status_code, 403)
+
+        self.portal_user.role = "ADMIN"
+        self.portal_user.save(update_fields=["role"])
+        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
+            removed = client.delete("/api/configuration/ai-provider/")
+
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(removed.json()["configured"])
+        self.assertFalse(AIProviderConfiguration.objects.filter(provider="gemini").exists())
 
     def test_auto_sync_endpoint_requires_explicit_file_selection(self):
         client = APIClient()

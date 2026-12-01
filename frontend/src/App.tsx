@@ -3,7 +3,7 @@ import {
   Activity, AlertTriangle, ArrowRight,
   CheckCircle2, ChevronDown, CircleHelp, CloudDownload, Database, FolderOpen,
   FileSpreadsheet, Files, LayoutDashboard, ListChecks, LoaderCircle, LockKeyhole,
-  List, LogOut, Menu, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, Sparkles, Trash2,
+  KeyRound, List, LogOut, Menu, Plus, RefreshCw, RotateCcw, Search, Settings2, ShieldCheck, Sparkles, Trash2,
   Users, X,
 } from "lucide-react";
 import { Processing } from "./Processing";
@@ -58,6 +58,7 @@ type ERPReadyFile = {
   section: string;
   mapping_count: number;
   mapping_configured: boolean;
+  excluded_from_erp?: boolean;
 };
 type ERPFileDataType = {
   id: string;
@@ -512,6 +513,7 @@ function App() {
                 setAnalysisSelections((current) => ({ ...current, [workspaceDepartment]: files }));
               }}
               workspaceDepartment={workspaceDepartment}
+              onOpenIntegration={() => setPage("integration")}
             />
           )}
           <footer className="footer"><span>© 2026 ETL Bondy · Plateforme de données</span><span className="footer-status"><ShieldCheck size={14} /> Données protégées</span></footer>
@@ -865,6 +867,8 @@ function Integration({
   const erpDepartment = workspaceDepartment === "BLUE" ? "mangrove" : "reforestation";
   const [readyFiles, setReadyFiles] = useState<ERPReadyFile[]>([]);
   const [excludedFiles, setExcludedFiles] = useState<ERPReadyFile[]>([]);
+  const [availableFiles, setAvailableFiles] = useState<ERPReadyFile[]>([]);
+  const [showAvailableFiles, setShowAvailableFiles] = useState(false);
   const [loadingReadyFiles, setLoadingReadyFiles] = useState(true);
   const [readyFilesError, setReadyFilesError] = useState("");
   const [fileActionMessage, setFileActionMessage] = useState("");
@@ -888,12 +892,15 @@ function Integration({
       } catch {
         setFileTypes([]);
       }
-      const [readyResult, excludedResult] = await Promise.all([
+      const [readyResult, excludedResult, availableResult] = await Promise.all([
         api<{ files: ERPReadyFile[] }>(`/api/erp/${erpDepartment}/eligible/`),
         api<{ files: ERPReadyFile[] }>(`/api/erp/${erpDepartment}/eligible/?excluded=1`),
+        api<{ files: ERPReadyFile[] }>(`/api/erp/${erpDepartment}/eligible/?available=1`),
       ]);
+      const readyIds = new Set((readyResult.files ?? []).map((file) => file.session_id));
       setReadyFiles(readyResult.files ?? []);
       setExcludedFiles(excludedResult.files ?? []);
+      setAvailableFiles((availableResult.files ?? []).filter((file) => !readyIds.has(file.session_id) && !file.excluded_from_erp));
       setSelectedFileTypes((current) => {
         const next = { ...current };
         for (const file of readyResult.files ?? []) {
@@ -949,6 +956,7 @@ function Integration({
       setReadyFiles((current) => [file, ...current].sort(
         (left, right) => Date.parse(right.created_at) - Date.parse(left.created_at),
       ));
+      setAvailableFiles((current) => current.filter((item) => item.session_id !== file.session_id));
       setFileActionMessage(result.detail);
     } catch (reason) {
       setFileActionError(reason instanceof Error ? reason.message : "Impossible de réintégrer ce fichier dans la liste ERP.");
@@ -1053,6 +1061,44 @@ function Integration({
       <p className="info-note">
         <FileSpreadsheet size={14} /> Le bouton lance <code>POST /api/erp/{erpDepartment}/</code> et envoie les lignes validées au connecteur REST ERP.
       </p>
+      <div className="erp-available-toolbar">
+        <button
+          className="button button-outline"
+          type="button"
+          aria-expanded={showAvailableFiles}
+          aria-controls="erp-available-files"
+          disabled={loadingReadyFiles || !availableFiles.length}
+          onClick={() => setShowAvailableFiles((current) => !current)}
+        >
+          <Plus size={15} /> Fichiers traités disponibles
+          <span className="erp-trash-count">{availableFiles.length}</span>
+        </button>
+      </div>
+      {showAvailableFiles && availableFiles.length > 0 && (
+        <section className="panel table-panel erp-available-files" id="erp-available-files">
+          <div className="erp-ready-files">
+            {availableFiles.map((file) => (
+              <article className="erp-ready-file" key={file.session_id}>
+                <div className="erp-ready-file-icon"><FileSpreadsheet size={19} /></div>
+                <div className="erp-ready-file-info">
+                  <strong title={file.file_name}>{file.file_name}</strong>
+                  <span>Traité le {dateLabel(file.created_at)}</span>
+                  <span>{file.validated_rows} ligne(s) conforme(s) · {file.rejected_rows + file.review_rows} anomalie(s)</span>
+                  <span>{file.data_type || "Type à définir"} · <code>{file.target_table || "Destination à définir"}</code></span>
+                </div>
+                <button
+                  className="button button-primary button-small"
+                  disabled={removingFileId !== null}
+                  onClick={() => void restoreReadyFile(file)}
+                >
+                  {removingFileId === file.session_id ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}
+                  Ajouter à l’intégration ERP
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {(fileActionMessage || fileActionError) && (
         <div className={`processing-notice ${fileActionError ? "error" : "success"}`}>
           {fileActionError ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
@@ -1321,7 +1367,11 @@ function Configuration({ workspaceDepartment, csrfToken }: { workspaceDepartment
   if (loading) return <WorkspaceLoading department={workspaceDepartment} />;
   if (error) return <div className="processing-notice error">{error}</div>;
   if (!dataTypes.length) {
-    return <div className="processing-empty"><Settings2 size={22} /><strong>Aucune configuration disponible</strong><span>Aucun type de données n'est actif dans l'espace {workspaceLabel(workspaceDepartment)}.</span></div>;
+    return <section className="config-workspace">
+      <div className="workspace-data-heading"><span className={`dept-dot ${workspaceDepartment === "BLUE" ? "mangrove" : "reforest"}`} />Configuration de l’espace {workspaceLabel(workspaceDepartment)}</div>
+      <AIProviderSettings csrfToken={csrfToken} />
+      <div className="processing-empty"><Settings2 size={22} /><strong>Aucun type de données disponible</strong><span>Aucun type de données n'est actif dans l'espace {workspaceLabel(workspaceDepartment)}.</span></div>
+    </section>;
   }
   const sectionOrder = workspaceDepartment === "GREEN"
     ? ["Gestion des pépinières", "Pré-registre", "Gestion des plantations", "Commandes clients", "Autres"]
@@ -1334,6 +1384,7 @@ function Configuration({ workspaceDepartment, csrfToken }: { workspaceDepartment
     <section className="config-workspace">
       <div className="workspace-data-heading"><span className={`dept-dot ${workspaceDepartment === "BLUE" ? "mangrove" : "reforest"}`} />Configuration de l’espace {workspaceLabel(workspaceDepartment)}</div>
       <p className="info-note">Classez chaque source dans sa section ERP, choisissez la table d’arrivée et reliez ses colonnes aux champs ERP. Les changements s’appliquent aux prochaines analyses ; réanalysez les fichiers déjà traités pour les remapper.</p>
+      <AIProviderSettings csrfToken={csrfToken} />
       <div className={`processing-notice ${erpSchemaConnected ? "success" : "error"}`}>
         {erpSchemaConnected ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
         {erpSchemaConnected ? `Schéma ERP connecté : ${erpSchemaSummary} chargés depuis la base.` : "Schéma ERP indisponible : vérifiez l’adresse et la clé API de connexion ERP."}
@@ -1406,6 +1457,148 @@ function Configuration({ workspaceDepartment, csrfToken }: { workspaceDepartment
       ))}
       </section>
       ))}
+    </section>
+  );
+}
+
+type AIProviderStatus = {
+  configured: boolean;
+  key_saved: boolean;
+  provider: string;
+  source: "configuration" | "environment" | "none";
+  model: string;
+  base_url: string;
+  providers: { provider: string; active: boolean; model: string; base_url: string }[];
+};
+
+function AIProviderSettings({ csrfToken }: { csrfToken?: string }) {
+  const [status, setStatus] = useState<AIProviderStatus | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [provider, setProvider] = useState("gemini");
+  const [model, setModel] = useState("gemini-2.5-flash");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [forbidden, setForbidden] = useState(false);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const result = await api<AIProviderStatus>("/api/configuration/ai-provider/");
+      setStatus(result);
+      if (result.provider) setProvider(result.provider);
+      if (result.model) setModel(result.model);
+      if (result.base_url) setBaseUrl(result.base_url);
+      setForbidden(false);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 403) {
+        setForbidden(true);
+      } else {
+        setError(reason instanceof Error ? reason.message : "Impossible de charger la configuration Gemini.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadStatus(); }, [loadStatus]);
+
+  const saveKey = async () => {
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api<AIProviderStatus & { detail: string }>(
+        "/api/configuration/ai-provider/",
+        { method: "POST", body: JSON.stringify({ provider, api_key: apiKey, model, base_url: baseUrl }) },
+        csrfToken,
+      );
+      setStatus(result);
+      setApiKey("");
+      setMessage(result.detail);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible d’enregistrer la clé Gemini.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteKey = async () => {
+    if (!window.confirm(`Supprimer la clé ${provider} enregistrée dans cette configuration ?`)) return;
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api<AIProviderStatus & { detail: string }>(
+        "/api/configuration/ai-provider/",
+        { method: "DELETE", body: JSON.stringify({ provider }) },
+        csrfToken,
+      );
+      setStatus(result);
+      setMessage(result.detail);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossible de supprimer la clé Gemini.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (forbidden || loading) return null;
+
+  return (
+    <section className="panel ai-key-config">
+      <div className="panel-heading">
+        <div><h2><KeyRound size={17} /> Service de collecte intelligente</h2><p>Choisissez un fournisseur IA pour le classement et le contrôle/nettoyage prudent des lignes.</p></div>
+        <span className={`ai-key-status ${status?.configured ? "configured" : "missing"}`}>{status?.configured ? "Clé configurée" : "Clé manquante"}</span>
+      </div>
+      <p className="ai-key-description">
+        Fournisseur actif : <code>{status?.provider || "aucun"}</code>. Modèle : <code>{model || "par défaut"}</code>.
+        {status?.source === "configuration" ? " La clé enregistrée ici est chiffrée et prioritaire." : ""}
+        {status?.source === "environment" ? " Une clé du serveur est déjà active." : ""}
+        {" "}Lors d’une analyse IA, les en-têtes et les exemples de lignes sélectionnés sont transmis au fournisseur actif.
+      </p>
+      <div className="ai-key-actions">
+        <label className="ai-key-input">
+          <span>Fournisseur IA</span>
+          <select value={provider} onChange={(event) => {
+            const next = event.target.value;
+            setProvider(next);
+            setModel(next === "gemini" ? "gemini-2.5-flash" : next === "openai" ? "gpt-4o-mini" : next === "anthropic" ? "claude-3-5-haiku-latest" : next === "azure_openai" ? "gpt-4o-mini" : "gpt-4o-mini");
+            if (next === "openai" || next === "gemini") setBaseUrl("");
+          }}>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="azure_openai">Azure OpenAI</option>
+            <option value="openai_compatible">API compatible OpenAI</option>
+          </select>
+        </label>
+        <label className="ai-key-input">
+          <span>Modèle</span>
+          <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Nom du modèle" />
+        </label>
+        {(provider === "azure_openai" || provider === "openai_compatible") && <label className="ai-key-input">
+          <span>{provider === "azure_openai" ? "Point de terminaison Azure" : "URL de base OpenAI compatible"}</span>
+          <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={provider === "azure_openai" ? "https://ressource.openai.azure.com" : "https://api.example.com/v1"} />
+        </label>}
+        <label className="ai-key-input">
+          <span>Nouvelle clé API</span>
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={status?.key_saved ? "Saisir pour remplacer la clé enregistrée" : "Coller la clé API du fournisseur"}
+          />
+        </label>
+        <button className="button button-primary button-small" type="button" disabled={saving || !apiKey.trim()} onClick={() => void saveKey()}>
+          {saving ? <LoaderCircle size={14} className="spin" /> : <CheckCircle2 size={14} />}
+          {saving ? "Enregistrement…" : "Enregistrer"}
+        </button>
+        {status?.key_saved && <button className="button button-outline button-small" type="button" disabled={saving} onClick={() => void deleteKey()}><Trash2 size={14} /> Supprimer la clé</button>}
+      </div>
+      {(error || message) && <div className={`processing-notice ${error ? "error" : "success"}`}>{error || message}</div>}
     </section>
   );
 }

@@ -21,6 +21,9 @@
 .erp-trash-toggle:hover:not(:disabled),.erp-trash-toggle.is-active{border-color:#d6b8b8;background:#fff6f6}
 .erp-trash-toggle:disabled{opacity:.5;cursor:default}
 .erp-trash-count{display:grid;min-width:21px;height:21px;place-items:center;padding:0 5px;border-radius:20px;background:#f7e9e9;color:#824545;font-size:10px;font-weight:700}
+.erp-available-toolbar{display:flex;justify-content:flex-end;margin-bottom:4px}
+.erp-available-toolbar .button{display:inline-flex;align-items:center;gap:8px}
+.erp-available-files{margin-bottom:14px}
 @media(max-width:620px){.erp-ready-file{align-items:flex-start;flex-wrap:wrap}.erp-ready-file-info{flex-basis:calc(100% - 55px)}.erp-ready-badge{margin-left:50px}.erp-ready-file .button{margin-left:auto}.erp-file-actions{width:100%;max-width:none;justify-content:flex-start;padding-left:50px}.erp-file-actions .button{margin:0}.erp-file-destination select{width:100%}}
 .erp-api-state.connected { color: #16835f; background: #e9f7f1; }
 .erp-api-state.connected i { background: #25a879; }

@@ -224,12 +224,14 @@ export function Processing({
   analysisSelection,
   onAnalysisSelectionChange,
   workspaceDepartment,
+  onOpenIntegration,
 }: {
   user: PortalUser | null;
   selectedFiles: DriveFileSelection[] | null;
   analysisSelection: DriveFileSelection[];
   onAnalysisSelectionChange: (files: DriveFileSelection[]) => void;
   workspaceDepartment: WorkspaceDepartment;
+  onOpenIntegration: () => void;
 }) {
   const [files, setFiles] = useState<DiscoveryFile[]>([]);
   const [dataTypes, setDataTypes] = useState<DataTypeOption[]>([]);
@@ -850,6 +852,13 @@ export function Processing({
                             <ExternalLink size={14} /> Ouvrir dans Google
                           </a>
                         )}
+                        <button
+                          className="button button-outline button-small"
+                          onClick={onOpenIntegration}
+                          title={`Ouvrir la page d’intégration ERP pour ${session.file_name}`}
+                        >
+                          <Database size={14} /> Intégration ERP
+                        </button>
                         {(session.error_rows > 0 || session.review_rows > 0) && (
                           <button
                             className="button button-outline button-small"

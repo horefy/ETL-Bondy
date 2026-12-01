@@ -46,6 +46,7 @@ from .ai_service import (
     AIServiceError,
     classify_spreadsheet,
     clean_spreadsheet_rows,
+    get_gemini_api_key,
     require_gemini_configuration,
 )
 from .google_service import (
@@ -1329,7 +1330,19 @@ def auto_collect_and_process(
     generic_types = ensure_generic_import_types() if not configured_data_types else {}
     generic_department = expected_department or "GREEN"
     data_types = configured_data_types or [generic_types[generic_department]]
-    ai_available = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    try:
+        ai_available = bool(get_gemini_api_key())
+    except AIConfigurationError as error:
+        return {
+            "outcome": "error",
+            "files_scanned": 0,
+            "sessions_created": 0,
+            "rows_processed": 0,
+            "rows_cleaned": 0,
+            "errors": 1,
+            "warnings": [str(error)],
+            "detail": str(error),
+        }
     if configured_data_types:
         try:
             require_gemini_configuration()
@@ -1356,7 +1369,7 @@ def auto_collect_and_process(
         )
         if not ai_available:
             warnings.append(
-                "Gemini n'est pas configuré ; les lignes seront conservées telles quelles "
+                "Aucun fournisseur IA n'est configuré ; les lignes seront conservées telles quelles "
                 "et traitées avec les contrôles génériques."
             )
     if selected_files is not None:

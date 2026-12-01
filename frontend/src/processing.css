@@ -88,6 +88,18 @@
 .status.status-review{color:#8b681b;background:#fff6dd}.status.status-review i{background:#d5a12b}
 .workspace-data-heading{display:flex;align-items:center;gap:8px;margin:6px 0 12px;color:#4e4b66;font-size:12px;font-weight:700}
 .config-workspace{display:flex;flex-direction:column;gap:14px}
+.ai-key-config{padding:0 16px 16px}
+.ai-key-config .panel-heading{padding-right:0;padding-left:0}
+.ai-key-config .panel-heading h2{display:flex;align-items:center;gap:8px}
+.ai-key-config .panel-heading p,.ai-key-description{color:#687286;font-size:11px;line-height:1.55}
+.ai-key-description{margin:0 0 12px}
+.ai-key-status{padding:5px 9px;border-radius:20px;font-size:10px;font-weight:700;white-space:nowrap}
+.ai-key-status.configured{color:#285f48;background:#edf8f1}
+.ai-key-status.missing{color:#9a3434;background:#fff0f0}
+.ai-key-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:9px}
+.ai-key-input{display:grid;flex:1;min-width:220px;gap:6px;color:#687286;font-size:11px;font-weight:650}
+.ai-key-input input,.ai-key-input select{width:100%;min-height:36px;padding:7px 10px;border:1px solid #e2e5ec;border-radius:7px;background:#fff;color:#303747;font-size:12px}
+@media(max-width:620px){.ai-key-actions>.button{flex:1}}
 .config-datatype{padding:0 16px 16px}
 .config-datatype .panel-heading{padding-right:0;padding-left:0}
 .config-datatype-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}

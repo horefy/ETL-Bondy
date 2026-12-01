@@ -5,6 +5,7 @@ from .views import (
     GoogleDriveSyncView, GoogleSheetsSyncView, GoogleGmailSyncView,
     GoogleSourcesView, GoogleDiscoveriesView, GoogleDriveFoldersView, GoogleAutoSyncView,
     ProcessingRunView, ProcessingHistoryView, ProcessingExecutionReportsView, FieldMappingsView,
+    AIProviderConfigurationView,
 )
 from .erp_api import ERPConnectionStatusView, ERPQueueAcknowledgeView, ERPQueueView
 
@@ -27,6 +28,7 @@ urlpatterns = [
     path("google/sync/gmail/", GoogleGmailSyncView.as_view(), name="google-gmail-sync"),
     path("google/sources/", GoogleSourcesView.as_view(), name="google-sources"),
     path("configuration/mappings/", FieldMappingsView.as_view(), name="field-mappings"),
+    path("configuration/ai-provider/", AIProviderConfigurationView.as_view(), name="ai-provider-configuration"),
     path("google/discoveries/", GoogleDiscoveriesView.as_view(), name="google-discoveries"),
     path("google/drive/folders/", GoogleDriveFoldersView.as_view(), name="google-drive-folders"),
     path("google/auto-sync/", GoogleAutoSyncView.as_view(), name="google-auto-sync"),

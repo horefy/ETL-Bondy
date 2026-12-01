@@ -142,6 +142,18 @@ class ProcessingExecution(models.Model):
         ordering = ["-started_at"]
 
 
+class AIProviderConfiguration(models.Model):
+    provider = models.CharField(max_length=32, unique=True, default="gemini")
+    encrypted_api_key = models.TextField(blank=True, default="")
+    model = models.CharField(max_length=255, blank=True, default="")
+    base_url = models.CharField(max_length=1000, blank=True, default="")
+    active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "configuration_fournisseur_ia"
+
+
 from .domain_models import (
     Control,
     DataType,

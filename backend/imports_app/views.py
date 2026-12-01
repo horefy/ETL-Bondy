@@ -28,7 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import (
-    Department, ImportRow, ImportSession, IntegrationLog, ProcessingExecution,
+    AIProviderConfiguration, Department, ImportRow, ImportSession, IntegrationLog, ProcessingExecution,
     SessionStatus,
 )
 from .permissions import RolePermission, get_user_role
@@ -659,6 +659,45 @@ class ERPValidatedFilesView(APIView):
             erp_schema = get_erp_schema()
         except (ERPConfigurationError, ERPDeliveryError):
             erp_schema = None
+        if request.query_params.get("available") == "1":
+            available_sessions = (
+                ImportSession.objects.filter(
+                    department=workspace_department,
+                    rows__isnull=False,
+                )
+                .select_related("data_type")
+                .annotate(
+                    validated_count=Count("rows", filter=Q(rows__status=ImportRow.RowStatus.VALIDATED)),
+                    rejected_count=Count("rows", filter=Q(rows__status=ImportRow.RowStatus.REJECTED)),
+                    review_count=Count("rows", filter=Q(rows__status=ImportRow.RowStatus.IN_REVIEW)),
+                )
+                .exclude(status=SessionStatus.INTEGRATED)
+                .exclude(rows__status=ImportRow.RowStatus.INTEGRATED)
+                .distinct()
+                .order_by("-created_at")
+            )
+            available_files = []
+            for session in available_sessions:
+                erp_form = erp_form_for_data_type(session.data_type) if session.data_type else ""
+                available_files.append({
+                    "session_id": session.pk,
+                    "data_type_id": str(session.data_type_id or ""),
+                    "file_name": session.file_name,
+                    "created_at": session.created_at,
+                    "total_rows": session.total_rows,
+                    "validated_rows": session.validated_count,
+                    "rejected_rows": session.rejected_count,
+                    "review_rows": session.review_count,
+                    "data_type": session.data_type.name if session.data_type else "",
+                    "target_table": session.data_type.erp_target_table if session.data_type else "",
+                    "erp_form": erp_form,
+                    "section": ERP_FORM_SECTION_BY_CODE.get(erp_form, "Autres"),
+                    "mapping_count": session.data_type.mappings.filter(active=True).count() if session.data_type else 0,
+                    "mapping_configured": bool(session.data_type and session.data_type.mappings.filter(active=True).exists()),
+                    "excluded_from_erp": session.excluded_from_erp,
+                })
+            return Response({"files": available_files})
+
         excluded = request.query_params.get("excluded") == "1"
         sessions = (
             ImportSession.objects.filter(
@@ -814,22 +853,21 @@ class ERPValidatedFilesView(APIView):
         session = ImportSession.objects.filter(
             pk=session_id,
             department=workspace_department,
-            excluded_from_erp=True,
         ).first()
         if not session:
             return Response(
                 {"detail": "Le fichier retiré est introuvable dans cet espace de travail."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        if not session.rows.filter(status=ImportRow.RowStatus.VALIDATED).exists():
+        if not session.rows.exists():
             return Response(
-                {"detail": "Ce fichier ne contient plus de lignes conformes et ne peut pas être réintégré."},
+                {"detail": "Ce fichier ne contient aucune ligne traitée et ne peut pas être ajouté à l’ERP."},
                 status=status.HTTP_409_CONFLICT,
             )
 
         session.excluded_from_erp = False
         session.save(update_fields=["excluded_from_erp"])
-        return Response({"detail": "Fichier réintégré dans la liste de centralisation ERP."})
+        return Response({"detail": "Fichier ajouté à la liste de centralisation ERP."})
 
     def delete(self, request, department, session_id):
         role = get_user_role(request)
@@ -1597,6 +1635,91 @@ class FieldMappingsView(APIView):
             "target_table": data_type.erp_target_table,
             "section": destination.get("section", ERP_FORM_SECTION_BY_CODE.get(erp_form_for_data_type(data_type), "Autres")),
         })
+
+
+class AIProviderConfigurationView(APIView):
+    permission_classes = [IsAuthenticated]
+    PROVIDERS = {"gemini", "openai", "anthropic", "azure_openai", "openai_compatible"}
+
+    @staticmethod
+    def _can_manage(request):
+        return request.user.is_superuser or get_user_role(request) == "ADMIN"
+
+    @classmethod
+    def _status(cls):
+        configurations = list(AIProviderConfiguration.objects.filter(encrypted_api_key__gt="").order_by("provider"))
+        active = next((item for item in configurations if item.active), None)
+        if not active:
+            gemini_env = os.environ.get("GEMINI_API_KEY", "").strip()
+            if gemini_env:
+                active = None
+                environment_provider = "gemini"
+            else:
+                environment_provider = ""
+        else:
+            environment_provider = ""
+        return {
+            "provider": active.provider if active else environment_provider,
+            "configured": bool(active) or bool(environment_provider),
+            "key_saved": bool(active),
+            "source": "configuration" if active else "environment" if environment_provider else "none",
+            "model": active.model if active else os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+            "base_url": active.base_url if active else "",
+            "providers": [
+                {
+                    "provider": item.provider,
+                    "active": item.active,
+                    "model": item.model,
+                    "base_url": item.base_url,
+                }
+                for item in configurations
+            ],
+        }
+
+    def get(self, request):
+        if not self._can_manage(request):
+            return Response({"detail": "Seuls les administrateurs peuvent gérer les clés API."}, status=403)
+        return Response(self._status())
+
+    def post(self, request):
+        if not self._can_manage(request):
+            return Response({"detail": "Seuls les administrateurs peuvent gérer les clés API."}, status=403)
+        provider = str(request.data.get("provider", "gemini")).strip()
+        api_key = request.data.get("api_key")
+        model = str(request.data.get("model", "")).strip()
+        base_url = str(request.data.get("base_url", "")).strip()
+        if provider not in self.PROVIDERS:
+            return Response({"detail": "Fournisseur IA non pris en charge."}, status=400)
+        if not isinstance(api_key, str) or not api_key.strip() or len(api_key.strip()) > 2000:
+            return Response(
+                {"detail": "Saisissez une clé API valide (2000 caractères maximum)."},
+                status=400,
+            )
+        if len(model) > 255 or len(base_url) > 1000:
+            return Response({"detail": "Le modèle ou l'adresse de service est trop long."}, status=400)
+        AIProviderConfiguration.objects.update(active=False)
+        AIProviderConfiguration.objects.update_or_create(
+            provider=provider,
+            defaults={
+                "encrypted_api_key": encrypt_google_token(api_key.strip()),
+                "model": model,
+                "base_url": base_url,
+                "active": True,
+            },
+        )
+        return Response({"detail": f"Clé API {provider} enregistrée de manière chiffrée.", **self._status()})
+
+    def delete(self, request):
+        if not self._can_manage(request):
+            return Response({"detail": "Seuls les administrateurs peuvent gérer les clés API."}, status=403)
+        provider = str(request.data.get("provider", "gemini")).strip()
+        configuration = AIProviderConfiguration.objects.filter(provider=provider).first()
+        if not configuration:
+            return Response({"detail": "Aucune clé enregistrée pour ce fournisseur."}, status=404)
+        configuration.delete()
+        if provider == "gemini":
+            return Response({"detail": "Clé Gemini enregistrée supprimée.", **self._status()})
+        return Response({"detail": f"Clé {provider} enregistrée supprimée.", **self._status()})
 
 
 class GoogleDiscoveriesView(APIView):

@@ -192,6 +192,40 @@ class ERPApiTests(TestCase):
         self.assertEqual(self.session.data_type_id, another_type.pk)
         process.assert_called_once()
 
+    def test_processed_files_can_be_added_to_integration_from_available_endpoint(self):
+        available_session = ImportSession.objects.create(
+            file_name="processed-but-unlisted.xlsx",
+            source_reference="google-file:processed-unlisted",
+            department="REFORESTATION",
+            status="VALIDATED",
+            total_rows=1,
+            data_type=self.data_type,
+            excluded_from_erp=False,
+            created_by=self.user,
+        )
+        ImportRow.objects.create(
+            session=available_session,
+            row_number=2,
+            raw_data={"code": "P-100"},
+            normalized_data={"plant_code": "P-100"},
+            status=ImportRow.RowStatus.VALIDATED,
+        )
+        response = self.client.get(
+            "/api/erp/reforestation/eligible/?available=1",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        available_ids = {file["session_id"] for file in response.data["files"]}
+        self.assertIn(available_session.pk, available_ids)
+
+        response = self.client.post(
+            f"/api/erp/reforestation/eligible/{available_session.pk}/",
+            {},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("ajouté", response.data["detail"])
+
     def test_integration_can_centralize_only_the_selected_configured_file(self):
         other_session = ImportSession.objects.create(
             file_name="other-plantations.xlsx",

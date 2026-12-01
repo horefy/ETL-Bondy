@@ -3,9 +3,17 @@ import logging
 import os
 from urllib import error as url_error, request
 
+from .google_service import _decode
+from .models import AIProviderConfiguration
 
 logger = logging.getLogger(__name__)
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODELS = {
+    "gemini": "gemini-2.5-flash",
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-3-5-haiku-latest",
+    "azure_openai": "gpt-4o-mini",
+    "openai_compatible": "gpt-4o-mini",
+}
 MAX_PROMPT_CHARS = 120_000
 
 
@@ -17,55 +25,103 @@ class AIServiceError(Exception):
     pass
 
 
+def get_active_ai_configuration():
+    configuration = AIProviderConfiguration.objects.filter(active=True).first()
+    if configuration:
+        api_key = _decode(configuration.encrypted_api_key)
+        if not api_key:
+            raise AIConfigurationError(
+                f"La clé {configuration.provider} enregistrée ne peut pas être déchiffrée."
+            )
+        return {
+            "provider": configuration.provider,
+            "api_key": api_key.strip(),
+            "model": configuration.model.strip() or DEFAULT_MODELS.get(configuration.provider, ""),
+            "base_url": configuration.base_url.strip(),
+        }
+
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        return {
+            "provider": "gemini",
+            "api_key": os.environ["GEMINI_API_KEY"].strip(),
+            "model": os.environ.get("GEMINI_MODEL", DEFAULT_MODELS["gemini"]).strip(),
+            "base_url": "",
+        }
+    return None
+
+
+def get_gemini_api_key():
+    configuration = get_active_ai_configuration()
+    return configuration["api_key"] if configuration else ""
+
+
 def require_gemini_configuration():
-    if not os.environ.get("GEMINI_API_KEY", "").strip():
+    if not get_active_ai_configuration():
         raise AIConfigurationError(
-            "GEMINI_API_KEY manque dans backend/.env ; la collecte intelligente est désactivée."
+            "Aucune clé API d'un fournisseur IA n'est configurée ; la collecte intelligente est désactivée."
         )
 
 
 def _generate_json(prompt):
-    require_gemini_configuration()
-    api_key = os.environ["GEMINI_API_KEY"].strip()
+    configuration = get_active_ai_configuration()
+    if not configuration:
+        require_gemini_configuration()
+    provider = configuration["provider"]
+    api_key = configuration["api_key"]
+    model = configuration["model"]
     if len(prompt) > MAX_PROMPT_CHARS:
-        raise AIServiceError("Les données sélectionnées dépassent la taille maximale d'analyse Gemini.")
-    model = os.environ.get("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    payload = json.dumps({
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0,
-        },
-    }).encode("utf-8")
+        raise AIServiceError("Les données sélectionnées dépassent la taille maximale d'analyse IA.")
+
+    if provider == "gemini":
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    elif provider == "anthropic":
+        url = configuration["base_url"].rstrip("/") or "https://api.anthropic.com/v1/messages"
+        payload = {"model": model, "max_tokens": 4096, "messages": [{"role": "user", "content": prompt}], "temperature": 0}
+        headers = {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    else:
+        base_url = configuration["base_url"].rstrip("/")
+        if provider == "azure_openai":
+            if not base_url:
+                raise AIConfigurationError("Le point de terminaison Azure OpenAI est obligatoire.")
+            url = f"{base_url}/openai/deployments/{model}/chat/completions?api-version=2024-10-21"
+            headers = {"Content-Type": "application/json", "api-key": api_key}
+        else:
+            url = f"{base_url or 'https://api.openai.com/v1'}/chat/completions"
+            headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+        payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}, "temperature": 0}
+
     req = request.Request(
         url,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
         method="POST",
     )
     try:
         with request.urlopen(req, timeout=60) as response:
             result = json.loads(response.read().decode("utf-8"))
     except url_error.HTTPError as error:
-        logger.error("Gemini a refusé la requête (HTTP %s).", error.code)
+        logger.error("Le fournisseur IA a refusé la requête (HTTP %s).", error.code)
         raise AIServiceError(
-            f"L'API Gemini a refusé l'analyse (HTTP {error.code}). Vérifiez la clé et l'accès au modèle."
+            f"Le fournisseur IA a refusé l'analyse (HTTP {error.code}). Vérifiez la clé, le modèle et l'accès au fournisseur."
         ) from error
     except (url_error.URLError, TimeoutError, json.JSONDecodeError) as error:
-        logger.error("Appel Gemini impossible (%s).", error.__class__.__name__)
-        raise AIServiceError("L'API Gemini est indisponible ou a renvoyé une réponse illisible.") from error
+        logger.error("Appel du fournisseur IA impossible (%s).", error.__class__.__name__)
+        raise AIServiceError("Le fournisseur IA est indisponible ou a renvoyé une réponse illisible.") from error
 
     try:
-        text = result["candidates"][0]["content"]["parts"][0]["text"]
+        if provider == "gemini":
+            text = result["candidates"][0]["content"]["parts"][0]["text"]
+        elif provider == "anthropic":
+            text = next(item["text"] for item in result["content"] if item.get("type") == "text")
+        else:
+            text = result["choices"][0]["message"]["content"]
         parsed = json.loads(text)
-    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:
-        raise AIServiceError("Gemini n'a pas renvoyé le JSON structuré attendu.") from error
+    except (KeyError, IndexError, StopIteration, TypeError, json.JSONDecodeError) as error:
+        raise AIServiceError("Le fournisseur IA n'a pas renvoyé le JSON structuré attendu.") from error
     if not isinstance(parsed, dict):
-        raise AIServiceError("Gemini a renvoyé un résultat JSON de forme incorrecte.")
+        raise AIServiceError("Le fournisseur IA a renvoyé un résultat JSON de forme incorrecte.")
     return parsed
 
 
@@ -90,9 +146,9 @@ def classify_spreadsheet(file_name, headers, sample_rows, data_types):
     reason = result.get("reason", "")
     valid_codes = {item["code"] for item in data_types}
     if code is not None and code not in valid_codes:
-        raise AIServiceError("Gemini a proposé un type de données inexistant.")
+        raise AIServiceError("Le fournisseur IA a proposé un type de données inexistant.")
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
-        raise AIServiceError("Gemini a renvoyé un score de confiance invalide.")
+        raise AIServiceError("Le fournisseur IA a renvoyé un score de confiance invalide.")
     return {
         "data_type_code": code,
         "confidence": float(confidence),
@@ -121,30 +177,30 @@ def clean_spreadsheet_rows(file_name, headers, rows, data_type):
     result = _generate_json(prompt)
     suggestions = result.get("rows")
     if not isinstance(suggestions, list) or len(suggestions) != len(rows):
-        raise AIServiceError("Gemini n'a pas conservé le nombre de lignes du fichier.")
+        raise AIServiceError("Le fournisseur IA n'a pas conservé le nombre de lignes du fichier.")
 
     checked = []
     for index, (suggestion, original) in enumerate(zip(suggestions, rows)):
         if not isinstance(suggestion, dict) or suggestion.get("row_index") != index:
-            raise AIServiceError("Gemini a modifié l'ordre des lignes.")
+            raise AIServiceError("Le fournisseur IA a modifié l'ordre des lignes.")
         values = suggestion.get("values")
         confidence = suggestion.get("confidence")
         if not isinstance(values, dict) or set(values) != set(original):
-            raise AIServiceError("Gemini a ajouté ou supprimé des colonnes.")
+            raise AIServiceError("Le fournisseur IA a ajouté ou supprimé des colonnes.")
         if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
-            raise AIServiceError("Gemini a renvoyé un score de nettoyage invalide.")
+            raise AIServiceError("Le fournisseur IA a renvoyé un score de nettoyage invalide.")
         changes = suggestion.get("changes", [])
         issues = suggestion.get("issues", [])
         if not isinstance(changes, list) or not all(isinstance(item, str) for item in changes):
-            raise AIServiceError("Gemini a renvoyé une liste de changements invalide.")
+            raise AIServiceError("Le fournisseur IA a renvoyé une liste de changements invalide.")
         if not isinstance(issues, list) or not all(isinstance(item, str) for item in issues):
-            raise AIServiceError("Gemini a renvoyé une liste de contrôles invalide.")
+            raise AIServiceError("Le fournisseur IA a renvoyé une liste de contrôles invalide.")
         actual_changes = [
             key for key in original
             if values[key] != original[key]
         ]
         if set(changes) != set(actual_changes):
-            raise AIServiceError("La liste des changements de Gemini ne correspond pas aux valeurs.")
+            raise AIServiceError("La liste des changements du fournisseur IA ne correspond pas aux valeurs.")
         checked.append({
             "values": values,
             "confidence": float(confidence),
